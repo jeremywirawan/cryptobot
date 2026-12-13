@@ -26,6 +26,9 @@ default_wallet = {
 
     "pair_last_trade_time": {},
 
+    "peak_portfolio_value": 100000000,
+    "pause_until": 0,
+
     "last_trade_time": 0,
 
     "total_trades": 0,

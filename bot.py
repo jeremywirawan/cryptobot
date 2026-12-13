@@ -11,6 +11,8 @@ from strategy import check_signal, get_pair_params
 FEE_RATE = 0.002  # 0.2% simulated spot trading fee per order
 PAIR_COOLDOWN_HOURS = 4
 GLOBAL_SL_COOLDOWN_HOURS = 2
+MAX_DRAWDOWN_PCT = 8.0
+DRAWDOWN_PAUSE_HOURS = 72
 MIN_ORDER_IDR = 10000
 
 exchange = ccxt.indodax({
@@ -52,6 +54,10 @@ def parse_timestamp(value):
 
 
 def is_in_cooldown(wallet, pair, now):
+    pause_until = parse_timestamp(wallet.get("pause_until"))
+    if pause_until and now < pause_until:
+        return True, f"Drawdown pause active until {pause_until.strftime('%Y-%m-%d %H:%M')}"
+
     pair_ts = parse_timestamp(wallet.get("pair_last_trade_time", {}).get(pair))
     if pair_ts and (now - pair_ts) < timedelta(hours=PAIR_COOLDOWN_HOURS):
         return True, f"{pair} cooldown active"
@@ -69,6 +75,31 @@ def compute_portfolio_value(wallet, prices):
         if amount > 0 and pair in prices:
             total += amount * prices[pair]
     return total
+
+
+def update_drawdown_guard(wallet, portfolio_value, now):
+    """Update peak portfolio equity and trigger a cooldown pause if drawdown >= MAX_DRAWDOWN_PCT."""
+    peak = wallet.get("peak_portfolio_value", 0)
+    if peak <= 0 or portfolio_value > peak:
+        wallet["peak_portfolio_value"] = portfolio_value
+        paper_wallet.save_wallet(wallet)
+        return 0.0
+
+    drawdown_pct = ((peak - portfolio_value) / peak) * 100
+    pause_until = parse_timestamp(wallet.get("pause_until"))
+
+    if drawdown_pct >= MAX_DRAWDOWN_PCT and (not pause_until or now >= pause_until):
+        resume_at = now + timedelta(hours=DRAWDOWN_PAUSE_HOURS)
+        wallet["pause_until"] = resume_at.isoformat()
+        paper_wallet.save_wallet(wallet)
+        msg = (
+            f"DRAWDOWN GUARD TRIGGERED ({drawdown_pct:.2f}% from peak Rp{peak:,.0f})\n"
+            f"Pausing new buys for {DRAWDOWN_PAUSE_HOURS}h."
+        )
+        print(msg)
+        send_telegram(msg)
+
+    return drawdown_pct
 
 
 def execute_buy(wallet, pair, current_price, portfolio_value, now):
@@ -113,7 +144,6 @@ def execute_sell(wallet, pair, current_price, reason, change_percent, now):
         wallet["last_stop_loss_time"] = now_iso
 
     wallet["total_trades"] += 1
-    # Account for round-trip trading fees when classifying win vs loss
     net_profitable = change_percent > (FEE_RATE * 2 * 100)
     if net_profitable:
         wallet["winning_trades"] += 1
@@ -152,18 +182,14 @@ def evaluate_exit(wallet, pair, current_price, analysis, now):
         f"Max: {max_gain_percent:+.2f}% | Dynamic SL: -{stop_loss_pct:.2f}%"
     )
 
-    # 1. Trailing Take Profit: once gain reaches activation threshold, let winners run
-    #    and exit only if price drops trail_drop_pct from the peak.
     if max_gain_percent >= params["trail_activate_pct"] and drawdown_from_high >= params["trail_drop_pct"]:
         execute_sell(wallet, pair, current_price, "TRAILING_TP", change_percent, now)
         return
 
-    # 2. Dynamic ATR Stop Loss (avoids tight fixed-stop noise)
     if change_percent <= -stop_loss_pct:
         execute_sell(wallet, pair, current_price, "STOP_LOSS", change_percent, now)
         return
 
-    # 3. RSI Overbought Exit (only when comfortably in profit)
     if analysis["signal"] == "SELL" and change_percent > 2.0:
         execute_sell(wallet, pair, current_price, "RSI_SELL", change_percent, now)
 
@@ -179,16 +205,22 @@ def run_bot():
 
         for pair in PAIRS:
             print(f"\nScanning {pair}...")
-            ohlcv = exchange.fetch_ohlcv(pair, timeframe="1h", limit=250)
+            ohlcv_1h = exchange.fetch_ohlcv(pair, timeframe="1h", limit=250)
+            ohlcv_4h = exchange.fetch_ohlcv(pair, timeframe="4h", limit=250)
             ticker = exchange.fetch_ticker(pair)
             current_price = float(ticker["last"])
             prices[pair] = current_price
-            market_data[pair] = check_signal(ohlcv, pair=pair, live_price=current_price)
+            market_data[pair] = check_signal(
+                ohlcv_1h, pair=pair, live_price=current_price, ohlcv_4h=ohlcv_4h
+            )
 
-        # Fetch live prices for any held pairs not currently in PAIRS
         for held_pair, amount in wallet["holdings"].items():
             if amount > 0 and held_pair not in prices:
                 prices[held_pair] = float(exchange.fetch_ticker(held_pair)["last"])
+
+        now = datetime.now()
+        portfolio_value = compute_portfolio_value(wallet, prices)
+        drawdown_pct = update_drawdown_guard(wallet, portfolio_value, now)
 
         for pair in PAIRS:
             now = datetime.now()
@@ -202,17 +234,19 @@ def run_bot():
                     print(f"{pair}: {reason}, skipping BUY.")
                     signal = "HOLD"
 
+            trend_4h = "BULL" if analysis["htf_bullish"] else "BEAR"
             print(
                 f"{pair} | Price={current_price:,.0f} | RSI={analysis['rsi']:.2f} | "
                 f"EMA50={analysis['ema50']:,.0f} | EMA200={analysis['ema200']:,.0f} | "
+                f"4h={trend_4h} | Vol={analysis['vol_ratio']:.2f}x | "
                 f"ATR={analysis['atr_pct']:.2f}% | Signal={signal}"
             )
 
             telegram_report += (
                 f"{pair}\n"
-                f"RSI: {analysis['rsi']:.2f}\n"
+                f"RSI: {analysis['rsi']:.2f} | Vol: {analysis['vol_ratio']:.2f}x\n"
                 f"EMA50: {analysis['ema50']:,.0f}\n"
-                f"EMA200: {analysis['ema200']:,.0f}\n"
+                f"EMA200: {analysis['ema200']:,.0f} | 4h: {trend_4h}\n"
                 f"Price: Rp{current_price:,.0f}\n"
                 f"Signal: {signal}\n\n"
             )
@@ -233,7 +267,7 @@ def run_bot():
 
         portfolio_value = compute_portfolio_value(wallet, prices)
         print(f"\nCash: Rp{wallet['cash']:,.0f}")
-        print(f"Portfolio Value: Rp{portfolio_value:,.0f}")
+        print(f"Portfolio Value: Rp{portfolio_value:,.0f} (Drawdown: {drawdown_pct:.2f}%)")
         print(
             f"Trades: {wallet['total_trades']} | "
             f"Wins: {wallet['winning_trades']} | Losses: {wallet['losing_trades']}"
@@ -241,6 +275,7 @@ def run_bot():
 
         telegram_report += (
             f"Portfolio Value: Rp{portfolio_value:,.0f}\n"
+            f"Drawdown: {drawdown_pct:.2f}%\n"
             f"Total Trades: {wallet['total_trades']}\n"
             f"Wins: {wallet['winning_trades']}\n"
             f"Losses: {wallet['losing_trades']}\n"
