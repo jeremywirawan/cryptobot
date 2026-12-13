@@ -190,7 +190,11 @@ def evaluate_exit(wallet, pair, current_price, analysis, now):
         execute_sell(wallet, pair, current_price, "STOP_LOSS", change_percent, now)
         return
 
-    if analysis["signal"] == "SELL" and change_percent > 2.0:
+    if analysis.get("trend_broken"):
+        execute_sell(wallet, pair, current_price, "TREND_EXIT", change_percent, now)
+        return
+
+    if analysis["signal"] == "SELL" and change_percent > 4.0:
         execute_sell(wallet, pair, current_price, "RSI_SELL", change_percent, now)
 
 

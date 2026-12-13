@@ -104,7 +104,9 @@ def run_backtest():
                     sell_reason = "TRAILING_TP"
                 elif change_pct <= -sl_pct:
                     sell_reason = "STOP_LOSS"
-                elif analysis["signal"] == "SELL" and change_pct > 2.0:
+                elif analysis.get("trend_broken"):
+                    sell_reason = "TREND_EXIT"
+                elif analysis["signal"] == "SELL" and change_pct > 4.0:
                     sell_reason = "RSI_SELL"
 
                 if sell_reason:
