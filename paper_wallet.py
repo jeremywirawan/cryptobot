@@ -4,7 +4,7 @@ import os
 WALLET_FILE = "wallet.json"
 
 default_wallet = {
-    "cash": 1000000,
+    "cash": 100000000,
 
     "holdings": {
         "BTC/IDR": 0,
