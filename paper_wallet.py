@@ -18,6 +18,14 @@ default_wallet = {
         "SOL/IDR": 0
     },
 
+    "highest_price": {
+        "BTC/IDR": 0,
+        "ETH/IDR": 0,
+        "SOL/IDR": 0
+    },
+
+    "pair_last_trade_time": {},
+
     "last_trade_time": 0,
 
     "total_trades": 0,
@@ -33,7 +41,13 @@ def load_wallet():
 
     with open(WALLET_FILE, "r") as file:
 
-        return json.load(file)
+        data = json.load(file)
+
+    for key, value in default_wallet.items():
+        if key not in data:
+            data[key] = value.copy() if isinstance(value, dict) else value
+
+    return data
 
 def save_wallet(data):
 

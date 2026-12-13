@@ -32,7 +32,8 @@ jobs:
           git config --global user.name "github-actions"
           git config --global user.email "actions@github.com"
 
-          git add wallet.json trades.csv
+          git add wallet.json
+          if [ -f trades.csv ]; then git add trades.csv; fi
 
           git commit -m "Auto-update wallet" || echo "No changes"
 
