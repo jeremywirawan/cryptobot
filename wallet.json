@@ -1,26 +1,27 @@
 {
-    "cash": 50000000.0,
+    "cash": 322557.82309346646,
     "holdings": {
-        "BTC/IDR": 0,
+        "BTC/IDR": 0.0539035214693383,
         "ETH/IDR": 0,
         "SOL/IDR": 43.749249292691246
     },
     "last_buy_price": {
-        "BTC/IDR": 0,
+        "BTC/IDR": 919756000.0,
         "ETH/IDR": 0,
         "SOL/IDR": 1140591.0
     },
     "highest_price": {
-        "BTC/IDR": 0,
+        "BTC/IDR": 919756000.0,
         "ETH/IDR": 0,
         "SOL/IDR": 1140591.0
     },
     "pair_last_trade_time": {
-        "SOL/IDR": "2026-12-31T15:00:36.083092"
+        "SOL/IDR": "2026-12-31T15:00:36.083092",
+        "BTC/IDR": "2027-01-01T12:00:39.043462"
     },
     "peak_portfolio_value": 100000000,
     "pause_until": 0,
-    "last_trade_time": "2026-12-31T15:00:36.083092",
+    "last_trade_time": "2027-01-01T12:00:39.043462",
     "total_trades": 0,
     "winning_trades": 0,
     "losing_trades": 0
